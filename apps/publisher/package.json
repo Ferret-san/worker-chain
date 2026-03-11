@@ -1,0 +1,15 @@
+{
+  "name": "@worker-chain/publisher",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "npm run build --workspace @worker-chain/core && tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@worker-chain/core": "1.0.0",
+    "@onchaindb/sdk": "^0.4.5",
+    "zod": "^4.1.5"
+  }
+}

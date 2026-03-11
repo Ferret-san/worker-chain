@@ -1,0 +1,11 @@
+name = "worker-chain-sequencer"
+main = "apps/sequencer-api/src/index.ts"
+compatibility_date = "2026-03-11"
+compatibility_flags = ["nodejs_compat"]
+
+[durable_objects]
+bindings = [{ name = "CHAIN_DO", class_name = "ChainDurableObject" }]
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["ChainDurableObject"]

@@ -1,0 +1,17 @@
+{
+  "name": "@worker-chain/sequencer-api",
+  "version": "1.0.0",
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "scripts": {
+    "build": "npm run build --workspace @worker-chain/core && npm run build --workspace @worker-chain/publisher && tsc -p tsconfig.json",
+    "dev": "npm run build --workspace @worker-chain/core && npm run build --workspace @worker-chain/publisher && wrangler dev --local --config ../../wrangler.toml --port 3000",
+    "start": "npm run dev"
+  },
+  "dependencies": {
+    "@worker-chain/core": "1.0.0",
+    "@worker-chain/publisher": "1.0.0",
+    "zod": "^4.1.5"
+  }
+}

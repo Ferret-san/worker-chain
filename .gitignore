@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+genesis-artifacts/
+wallets/
+.wrangler/
+*.log
+*.tgz
+.env
+.dev.vars
