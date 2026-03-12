@@ -9,6 +9,7 @@ TypeScript monorepo for a UTXO ledger where canonical sequencing now lives in on
 - `apps/publisher`: shared OnchainDB publishing/reading library used by the sequencer and verifier
 - `apps/verifier`: replays published blocks from OnchainDB into verifier-owned `indexer.*` tables
 - `apps/query-api`: read API backed only by verifier `indexer.*` tables
+- `apps/x402-gateway`: Cloudflare Worker + Durable Object quote store that gates verified Query API reads behind demo x402-style Worker Chain payments
 - `db/migrations`: verifier/indexer migrations
 - `scripts/create-genesis.ts`: builds a v1 genesis block artifact and can bootstrap the Worker
 
@@ -38,6 +39,7 @@ TypeScript monorepo for a UTXO ledger where canonical sequencing now lives in on
 3. After each finalized block is sealed, the Durable Object publishes canonical block, transaction, input, output, and asset documents to OnchainDB in strict height order.
 4. The verifier reads finalized blocks back from OnchainDB, recomputes hashes and signatures with `packages/core`, records divergence alerts, and rebuilds its own mutable verified index DB.
 5. The query API serves only the verifier-owned verified read model; it never serves unverified public OnchainDB data directly.
+6. The x402 gateway protects `/paid/*` routes by quoting a Worker Chain payment, verifying the payment proof from sequencer-published OnchainDB data, redeeming the quote once, and then proxying the verified Query API response.
 
 ```mermaid
 flowchart LR
@@ -57,13 +59,15 @@ flowchart LR
   ondb --> verifier
   verifier --> verifieddb[Verifier PostgreSQL\n verified indexes + checkpoints + alerts]
   verifieddb --> query[Query API]
-  query --> readers[Wallets / explorers / apps]
+  query --> x402[x402 gateway]
+  ondb --> x402
+  x402 --> readers[Wallets / explorers / apps]
 ```
 
 ## Public OnchainDB model
 
 - `blocks`: canonical block headers, hashes, signature, and ordered `txIds`
-- `transactions`: canonical tx ordering plus `rawTxHex` for deterministic verifier replay
+- `transactions`: canonical tx ordering plus `rawTxHex` for deterministic verifier replay and x402 payment-proof verification
 - `tx_inputs`: exploded input witnesses for public inspection
 - `tx_outputs`: exploded outputs including optional `assetId`
 - `assets`: canonical asset creation metadata for v2
@@ -97,14 +101,37 @@ flowchart TD
 - The reference Durable Object stores one structured snapshot containing replay state, pending mempool entries, finalized block log, and publication checkpoint. This keeps recovery logic explicit and readable, at the cost of a less chunked storage layout than a production-scale implementation might choose.
 - `packages/core` now uses runtime-portable SHA-256 and hex helpers so the same deterministic engine works in both Node and Cloudflare Workers.
 - `ONCHAINDB_USER_KEY` is optional. Add it when your OnchainDB deployment requires Auto-Pay for reads or writes.
+- The x402 gateway is intentionally demo-grade. It uses a fixed treasury owner hash plus a unique exact quote amount to bind payment proofs because the current tx format has no memo/reference field.
+- Quote amounts are generated as `PAYMENT_PRICE_UNITS + monotonic quote sequence`. That keeps binding explicit and readable, but it is not a hardened broker-settlement design.
+
+## x402 demo gateway
+
+- `apps/x402-gateway` is a separate Cloudflare Worker with one Durable Object used as the quote and redemption store.
+- The gateway only protects verified Query API reads under `/paid/*`. Example: `GET /paid/v2/owners/:owner/assets/:assetId/balance` maps to the verified Query API route `GET /v2/owners/:owner/assets/:assetId/balance` after payment succeeds.
+- The first unpaid request returns HTTP `402 Payment Required` with a structured, x402-inspired JSON quote that includes `quoteId`, `amountRaw`, `asset`, `treasuryOwnerPubkeyHash`, expiry, and the retry proof headers `x-payment-quote-id` and `x-payment-tx-id`.
+- Clients pay with one Worker Chain `transfer` tx to the configured treasury owner hash for the exact quoted amount, then retry the same protected request with the quote id and tx id.
+- The gateway verifies payment from sequencer-published OnchainDB data, not from the sequencer Durable Object directly. It loads the published `transactions` document, decodes `rawTxHex` with `packages/core`, recomputes `txId`, checks that the tx is referenced by a finalized published block, and validates payee, asset, and exact amount.
+- Quote redemption is one-time. Expired quotes, reused quotes, reused tx proofs, wrong payees, wrong assets, and wrong amounts are rejected.
+- Native OnchainDB broker settlement is not used here. This is a custom-chain demo x402 flow with custom network names `worker-chain-v1` and `worker-chain-v2`.
+
+## x402 env
+
+- `QUERY_API_BASE_URL`: base URL for the verified Query API that the gateway proxies after payment.
+- `ONCHAINDB_ENDPOINT`, `ONCHAINDB_APP_ID`, `ONCHAINDB_APP_KEY`, `ONCHAINDB_USER_KEY`, `ONCHAINDB_TIMEOUT_MS`: public finalized proof source used for payment verification.
+- `PAYMENT_TREASURY_OWNER_PUBKEY_HASH`: fixed treasury recipient owner hash that every quote binds to.
+- `PAYMENT_ASSET_ID`: optional v2 payment asset id. Set this for the recommended multi-asset payment lane; leave it blank only for native demo mode.
+- `PAYMENT_PRICE_UNITS`: base quote amount in chain units before the unique quote sequence is added.
+- `QUOTE_TTL_MS`: quote lifetime in milliseconds.
+- `QUOTE_STORE_DO`: Cloudflare Durable Object binding declared in `apps/x402-gateway/wrangler.toml`.
 
 ## Local development
 
-Copy both env files, install dependencies, start the verifier DB, run migrations, and then start the stack:
+Copy the Node env file, the sequencer Worker env file, and the x402 Worker env file, install dependencies, start the verifier DB, run migrations, and then start the stack:
 
 ```bash
 cp .env.example .env
 cp .dev.vars.example .dev.vars
+cp apps/x402-gateway/.dev.vars.example apps/x402-gateway/.dev.vars
 npm install
 npm run local:up
 npm run local:wait
@@ -115,7 +142,9 @@ npm run dev
 
 Notes:
 
-- `npm run dev` starts Wrangler local dev for the Worker sequencer plus the verifier and query API.
+- `npm run dev` starts Wrangler local dev for the sequencer Worker and the x402 gateway Worker plus the verifier and query API.
+- The x402 gateway runs on port `3002` by default and reads local Worker env from `apps/x402-gateway/.dev.vars`.
+- For the recommended v2 demo, create or reuse a v2 asset, set `PAYMENT_ASSET_ID` in `apps/x402-gateway/.dev.vars`, and restart `npm run dev:x402`.
 - With `CHAIN_VERSION=1`, bootstrap genesis once after the Worker is up:
 
 ```bash
@@ -134,6 +163,7 @@ npm run seed:local
 - `npm run local:reset`
 - `npm run chain:start`
 - `npm run chain:run`
+- `npm run dev:x402`
 - `npm run build`
 - `npm test`
 - `npm run wallet:create -- --out wallets/alice.json`
@@ -153,6 +183,7 @@ npm run seed:local
 - Sequencer Worker: `POST /v2/tx` for signed v2 `transfer` and `burn`
 - Sequencer Worker: `POST /v2/admin/tx` for admin `asset_create` and `mint` with `x-admin-token`
 - Sequencer Worker: `POST /admin/bootstrap` for one-time v1 genesis bootstrap with `x-admin-token`
+- x402 Gateway: `GET /paid/*` returns `402` until a valid `x-payment-quote-id` + `x-payment-tx-id` proof pair unlocks the matching verified Query API route
 - Query: `GET /v1/blocks/:height`
 - Query: `GET /v1/tx/:txId`
 - Query: `GET /v1/owners/:ownerPubkeyHash/balance`
@@ -161,6 +192,15 @@ npm run seed:local
 - Query: `GET /v2/owners/:ownerPubkeyHash/balances`
 - Query: `GET /v2/owners/:ownerPubkeyHash/assets/:assetId/balance`
 - Query: `GET /v2/owners/:ownerPubkeyHash/assets/:assetId/utxos`
+
+## Deploy
+
+- Deploy the sequencer Worker with `wrangler deploy --config wrangler.toml`.
+- Deploy the x402 gateway Worker with `wrangler deploy --config apps/x402-gateway/wrangler.toml`.
+- Deploy the verifier and query API as Node services with the values from `.env`.
+- Point `QUERY_API_BASE_URL` in the x402 gateway to the deployed verified Query API origin, not to OnchainDB.
+- Point the x402 gateway `ONCHAINDB_*` values at the same public finalized OnchainDB app the sequencer publishes to. Set `ONCHAINDB_USER_KEY` when reads require Auto-Pay.
+- Set `PAYMENT_TREASURY_OWNER_PUBKEY_HASH` to the treasury owner hash that receives paid requests, and set `PAYMENT_ASSET_ID` to a v2 asset id for the recommended multi-asset demo lane.
 
 ## Allocation file format
 
@@ -179,6 +219,7 @@ npm run seed:local
 
 - Core unit tests cover v1 and v2 codec, hashes, tx ids, block hashes, signature verification, replay, and negative validation cases.
 - Integration tests cover Worker tx submission, Durable Object sealing, publication to a realistic public-store abstraction, verifier catch-up, and query serving from verified state.
+- x402 integration tests cover unpaid `402` responses, valid finalized payment unlocks, wrong amount/asset/payee rejection, quote expiry, duplicate redemption rejection, and proxying the verified Query API response after payment.
 
 ```bash
 npm test

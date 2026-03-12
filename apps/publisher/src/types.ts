@@ -3,6 +3,7 @@ import type { Block } from "@worker-chain/core";
 export interface PublicChainReader {
   ensureSchema(): Promise<void>;
   getBlockByHeight(height: bigint): Promise<Block | null>;
+  getPublishedTransactionByTxId(txId: string): Promise<PublishedTransactionProof | null>;
 }
 
 export interface PublicChainPublisher {
@@ -81,4 +82,9 @@ export interface PublishedBlockDocuments {
   txInputs: TxInputDocument[];
   txOutputs: TxOutputDocument[];
   assets: AssetDocument[];
+}
+
+export interface PublishedTransactionProof {
+  block: BlockDocument;
+  transaction: TransactionDocument;
 }

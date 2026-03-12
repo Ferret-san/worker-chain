@@ -10,6 +10,13 @@ function numberString(defaultValue: string) {
   return z.string().regex(/^\d+$/u).default(defaultValue).transform((value) => Number(value));
 }
 
+function optionalEnvString() {
+  return z.preprocess(
+    (value) => (typeof value === "string" && value.trim().length === 0 ? undefined : value),
+    z.string().min(1).optional(),
+  );
+}
+
 const verifierEnvSchema = z.object({
   VERIFIER_DATABASE_URL: z.string().min(1),
   CHAIN_ID: z.string().min(1),
@@ -24,8 +31,8 @@ const verifierEnvSchema = z.object({
   VERIFIER_REBUILD_ON_START: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   ONCHAINDB_ENDPOINT: z.string().min(1),
   ONCHAINDB_APP_ID: z.string().min(1),
-  ONCHAINDB_APP_KEY: z.string().min(1).optional(),
-  ONCHAINDB_USER_KEY: z.string().min(1).optional(),
+  ONCHAINDB_APP_KEY: optionalEnvString(),
+  ONCHAINDB_USER_KEY: optionalEnvString(),
   ONCHAINDB_TIMEOUT_MS: z.string().regex(/^\d+$/u).default("30000"),
 });
 

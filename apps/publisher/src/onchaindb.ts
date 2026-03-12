@@ -6,6 +6,7 @@ import type { OnchainDbConnectionConfig } from "./config.js";
 import type {
   AssetDocument,
   BlockDocument,
+  PublishedTransactionProof,
   PublicChainStore,
   TransactionDocument,
   TxInputDocument,
@@ -170,6 +171,34 @@ export class OnchainDbPublicChainStore implements PublicChainStore {
       omitMetadata(blockDocument),
       transactions.records.map((document: TransactionDocument) => omitMetadata(document)),
     );
+  }
+
+  public async getPublishedTransactionByTxId(txId: string): Promise<PublishedTransactionProof | null> {
+    await this.ensureSchema();
+    const transaction = await this.client
+      .queryBuilder()
+      .collection("transactions")
+      .whereField("txId")
+      .equals(txId)
+      .selectAll()
+      .executeUnique<TransactionDocument>();
+    if (!transaction) {
+      return null;
+    }
+    const block = await this.client
+      .queryBuilder()
+      .collection("blocks")
+      .whereField("height")
+      .equals(transaction.blockHeight)
+      .selectAll()
+      .executeUnique<BlockDocument>();
+    if (!block) {
+      throw new Error(`missing published block for transaction ${txId}`);
+    }
+    return {
+      block: omitMetadata(block),
+      transaction: omitMetadata(transaction),
+    };
   }
 
   private async ensureDocument<T extends CollectionDocument>(collection: string, id: string, document: T): Promise<void> {

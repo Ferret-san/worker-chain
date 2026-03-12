@@ -4,6 +4,7 @@ import { blockFromPublicDocuments, blockToPublicDocuments } from "./documents.js
 import type {
   AssetDocument,
   BlockDocument,
+  PublishedTransactionProof,
   PublicChainStore,
   TransactionDocument,
   TxInputDocument,
@@ -57,6 +58,21 @@ export class InMemoryPublicChainStore implements PublicChainStore {
       .filter((document) => document.blockHeight === height.toString())
       .sort((left, right) => left.txIndex - right.txIndex);
     return blockFromPublicDocuments(blockDocument, transactionDocuments);
+  }
+
+  public async getPublishedTransactionByTxId(txId: string): Promise<PublishedTransactionProof | null> {
+    const transaction = this.transactions.get(`tx:${txId}`);
+    if (!transaction) {
+      return null;
+    }
+    const block = this.blocks.get(`block:${transaction.blockHeight}`);
+    if (!block) {
+      throw new Error(`missing published block for transaction ${txId}`);
+    }
+    return {
+      block: structuredClone(block),
+      transaction: structuredClone(transaction),
+    };
   }
 
   private upsertDocument<T extends object>(
